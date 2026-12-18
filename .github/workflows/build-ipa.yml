@@ -1,0 +1,172 @@
+name: Build DSHIOS unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Full commit SHA from everettjf/dsh-ios to build
+        required: true
+        default: bac298478545db7bb8762e82ba3db52f50ac6a5d
+        type: string
+  push:
+    paths:
+      - .github/workflows/build-ipa.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build on Apple Silicon with Xcode 27
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DSH_SOURCE_COMMIT: ${{ inputs.source_commit || 'bac298478545db7bb8762e82ba3db52f50ac6a5d' }}
+    steps:
+      - name: Download the pinned source from GitHub
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DSH_SOURCE_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]] || {
+            echo "source_commit must be a full 40-character commit SHA" >&2
+            exit 1
+          }
+          mkdir -p dsh-ios
+          curl -fsSL --retry 3 \
+            "https://codeload.github.com/everettjf/dsh-ios/tar.gz/$DSH_SOURCE_COMMIT" \
+            -o "$RUNNER_TEMP/dsh-ios-source.tar.gz"
+          tar -xzf "$RUNNER_TEMP/dsh-ios-source.tar.gz" \
+            -C dsh-ios --strip-components=1
+          test -f dsh-ios/Makefile
+          test -f dsh-ios/app/AppDSH.xcconfig
+          SHORT_SHA="${DSH_SOURCE_COMMIT:0:7}"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          {
+            echo "Source: https://github.com/everettjf/dsh-ios/tree/$DSH_SOURCE_COMMIT"
+            echo "Commit: \`$DSH_SOURCE_COMMIT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install and verify the build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install meson ninja lld
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          if ! ruby -e 'require "xcodeproj"' 2>/dev/null; then
+            gem install xcodeproj --no-document
+          fi
+          uname -m
+          xcodebuild -version
+          node --version
+          npm --version
+          meson --version
+          ninja --version
+          ld.lld --version
+          ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
+
+      - name: Build the iSH-ARM64 emulator
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          make emulator
+
+      - name: Build the bundled Alpine, Node.js and DSH root filesystem
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          make rootfs
+          test -s build/root.tar.gz
+          ls -lh build/root.tar.gz build/root.tar.gz.sha256
+
+      - name: Generate the Xcode project
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          make project
+
+      - name: Build DSH.app for iOS without signing
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          xcodebuild \
+            -project DSH.xcodeproj \
+            -scheme DSH \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/derived-data" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+          test -d "$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
+
+      - name: Package and validate the unsigned IPA
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
+          VERSION="$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")"
+          BUILD="$(plutil -extract CFBundleVersion raw "$APP/Info.plist")"
+          BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")"
+          MINIMUM_OS="$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")"
+          SHORT_SHA="${DSH_SOURCE_COMMIT:0:7}"
+          IPA_NAME="DSHIOS-${VERSION}-${BUILD}-unsigned-${SHORT_SHA}.ipa"
+          IPA_PATH="$RUNNER_TEMP/$IPA_NAME"
+          SHA_PATH="$IPA_PATH.sha256"
+          STAGE="$RUNNER_TEMP/ipa-stage"
+
+          test -s "$APP/DSH"
+          test -s "$APP/root.tar.gz"
+          test -s "$APP/root.tar.gz.sha256"
+          file "$APP/DSH"
+          plutil -p "$APP/Info.plist"
+
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/Payload"
+          ditto "$APP" "$STAGE/Payload/DSH.app"
+          find "$STAGE/Payload" -name .DS_Store -delete
+          find "$STAGE/Payload" -name _CodeSignature -type d -prune -exec rm -rf {} +
+          find "$STAGE/Payload" -name embedded.mobileprovision -delete
+
+          rm -f "$IPA_PATH" "$SHA_PATH"
+          (cd "$STAGE" && zip -qry "$IPA_PATH" Payload)
+          unzip -t "$IPA_PATH"
+          unzip -l "$IPA_PATH" | grep -E 'Payload/DSH.app/(DSH|Info.plist|root.tar.gz)$'
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$IPA_NAME") | tee "$SHA_PATH"
+
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+          echo "sha_path=$SHA_PATH" >> "$GITHUB_OUTPUT"
+          {
+            echo "### IPA đã sẵn sàng"
+            echo ""
+            echo "- File: \`$IPA_NAME\`"
+            echo "- Bundle ID: \`$BUNDLE_ID\`"
+            echo "- Version: \`$VERSION\` ($BUILD)"
+            echo "- Minimum iOS/iPadOS: \`$MINIMUM_OS\`"
+            echo "- Size: $(du -h "$IPA_PATH" | awk '{print $1}')"
+            echo "- Signing: **unsigned** — Gbox phải ký bằng certificate hợp lệ trước khi cài"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the IPA and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: |
+            ${{ steps.package.outputs.ipa_path }}
+            ${{ steps.package.outputs.sha_path }}
+          if-no-files-found: error
+          retention-days: 14
