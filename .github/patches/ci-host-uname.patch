@@ -1,0 +1,12 @@
+--- a/ish-arm64/kernel/uname.c
++++ b/ish-arm64/kernel/uname.c
+@@ -23,7 +23,8 @@
+ 
+     memset(uts, 0, sizeof(struct uname));
+     strcpy(uts->system, "Linux");
+-    strcpy(uts->hostname, hostname);
++    // Hostnames on CI runners can exceed Linux's 65-byte utsname fields.
++    snprintf(uts->hostname, sizeof(uts->hostname), "%s", hostname);
+     strcpy(uts->release, "4.20.69-ish");
+     snprintf(uts->version, sizeof(uts->version), "%s %s %s", uname_version, __DATE__, __TIME__);
+ #if defined(GUEST_ARM64)

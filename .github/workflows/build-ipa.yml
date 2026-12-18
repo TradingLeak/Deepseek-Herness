@@ -27,6 +27,12 @@ jobs:
     env:
       DSH_SOURCE_COMMIT: ${{ inputs.source_commit || 'bac298478545db7bb8762e82ba3db52f50ac6a5d' }}
     steps:
+      - name: Check out the build helpers
+        uses: actions/checkout@v7
+        with:
+          path: builder
+          persist-credentials: false
+
       - name: Download the pinned source from GitHub
         id: source
         shell: bash
@@ -50,6 +56,13 @@ jobs:
             echo "Source: https://github.com/everettjf/dsh-ios/tree/$DSH_SOURCE_COMMIT"
             echo "Commit: \`$DSH_SOURCE_COMMIT\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply the CI host compatibility patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch -d dsh-ios -p1 < builder/.github/patches/ci-host-uname.patch
+          grep -n 'snprintf(uts->hostname' dsh-ios/ish-arm64/kernel/uname.c
 
       - name: Install and verify the build tools
         shell: bash
@@ -121,7 +134,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          xcodebuild \
+          if xcodebuild \
             -project DSH.xcodeproj \
             -scheme DSH \
             -configuration Release \
@@ -129,7 +142,20 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/derived-data" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            build
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1; then
+            tail -60 "$RUNNER_TEMP/xcodebuild.log"
+          else
+            STATUS=$?
+            tail -100 "$RUNNER_TEMP/xcodebuild.log"
+            {
+              echo "### Xcode build failed — last 200 log lines"
+              echo '```text'
+              tail -200 "$RUNNER_TEMP/xcodebuild.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            python3 -c 'import sys; from pathlib import Path; text = Path(sys.argv[1]).read_text(errors="replace")[-16000:]; escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::Xcode build log (last 16000 characters)%0A" + escaped)' "$RUNNER_TEMP/xcodebuild.log"
+            exit "$STATUS"
+          fi
           test -d "$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
 
       - name: Package and validate the unsigned IPA
