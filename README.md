@@ -8,6 +8,15 @@ Repository này build **DSHIOS unsigned IPA** trực tiếp từ source GitHub c
 - Đầu ra: file `.ipa` **chưa ký** và file `.sha256` trong Actions artifact.
 - Không có Apple ID, mật khẩu, `.p12` hoặc `.mobileprovision` trong repository/workflow.
 
+## Tải bản đã build
+
+- **[Tải DSHIOS-1.0.16-18-unsigned-bac2984.ipa](https://github.com/TradingLeak/Deepseek-Herness/releases/download/DSHIOS-1.0.16-18-unsigned-bac2984/DSHIOS-1.0.16-18-unsigned-bac2984.ipa)** (85.387.117 byte, khoảng 81.4 MiB).
+- [Trang Release và file checksum](https://github.com/TradingLeak/Deepseek-Herness/releases/tag/DSHIOS-1.0.16-18-unsigned-bac2984).
+- [Run build/release thành công](https://github.com/TradingLeak/Deepseek-Herness/actions/runs/50378652326).
+- SHA-256: `f2f5da325519482ab99ee90de835699eb6d43950f37760a98316bb7ee37826b6`.
+
+Bản này đã qua kiểm tra cấu trúc IPA, `unzip -t` và xác thực SHA-256 trên GitHub; chưa được thử cài trên thiết bị vật lý của bạn.
+
 ## Build lại trên GitHub
 
 1. Mở tab **Actions** của repository.
