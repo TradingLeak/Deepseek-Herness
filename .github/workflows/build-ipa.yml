@@ -86,6 +86,16 @@ jobs:
           pkg-config --modversion libarchive
           ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
 
+      - name: Restore the emulator and rootfs cache
+        id: rootfs-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            dsh-ios/ish-arm64/build-arm64-release
+            dsh-ios/build/root.tar.gz
+            dsh-ios/build/root.tar.gz.sha256
+          key: ${{ runner.os }}-${{ runner.arch }}-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+
       - name: Build the iSH-ARM64 emulator
         shell: bash
         working-directory: dsh-ios
@@ -99,27 +109,38 @@ jobs:
           test -x ish-arm64/build-arm64-release/tools/unfakefsify
 
       - name: Build the bundled Alpine, Node.js and DSH root filesystem
+        id: rootfs-build
         shell: bash
         working-directory: dsh-ios
+        env:
+          CACHE_HIT: ${{ steps.rootfs-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          if make rootfs > "$RUNNER_TEMP/rootfs.log" 2>&1; then
+          if [ "$CACHE_HIT" = "true" ]; then
+            echo "Using the exact emulator/rootfs cache hit; skipping rootfs rebuild"
+          elif make rootfs > "$RUNNER_TEMP/rootfs.log" 2>&1; then
             tail -30 "$RUNNER_TEMP/rootfs.log"
           else
             STATUS=$?
             tail -100 "$RUNNER_TEMP/rootfs.log"
-            {
-              echo "### Rootfs build failed — last 200 log lines"
-              echo '```text'
-              tail -200 "$RUNNER_TEMP/rootfs.log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            python3 -c 'import sys; from pathlib import Path; text = Path(sys.argv[1]).read_text(errors="replace")[-16000:]; escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::Rootfs build log (last 16000 characters)%0A" + escaped)' "$RUNNER_TEMP/rootfs.log"
+            python3 "$GITHUB_WORKSPACE/builder/.github/scripts/annotate-log.py" \
+              "$RUNNER_TEMP/rootfs.log" "Rootfs build failed"
             exit "$STATUS"
           fi
           test -s build/root.tar.gz
+          test -s build/root.tar.gz.sha256
           ls -lh build/root.tar.gz build/root.tar.gz.sha256
+
+      - name: Save the successful emulator and rootfs build
+        if: always() && steps.rootfs-build.outcome == 'success' && steps.rootfs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            dsh-ios/ish-arm64/build-arm64-release
+            dsh-ios/build/root.tar.gz
+            dsh-ios/build/root.tar.gz.sha256
+          key: ${{ steps.rootfs-cache.outputs.cache-primary-key }}
 
       - name: Generate the Xcode project
         shell: bash
@@ -147,13 +168,8 @@ jobs:
           else
             STATUS=$?
             tail -100 "$RUNNER_TEMP/xcodebuild.log"
-            {
-              echo "### Xcode build failed — last 200 log lines"
-              echo '```text'
-              tail -200 "$RUNNER_TEMP/xcodebuild.log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            python3 -c 'import sys; from pathlib import Path; text = Path(sys.argv[1]).read_text(errors="replace")[-16000:]; escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A"); print("::error::Xcode build log (last 16000 characters)%0A" + escaped)' "$RUNNER_TEMP/xcodebuild.log"
+            python3 "$GITHUB_WORKSPACE/builder/.github/scripts/annotate-log.py" \
+              "$RUNNER_TEMP/xcodebuild.log" "Xcode build failed"
             exit "$STATUS"
           fi
           test -d "$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
