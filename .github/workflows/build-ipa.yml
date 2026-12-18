@@ -55,9 +55,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          brew install meson ninja lld
+          brew install meson ninja lld libarchive
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           export PATH="$(brew --prefix lld)/bin:$PATH"
+          export PKG_CONFIG_PATH="$(brew --prefix libarchive)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
           if ! ruby -e 'require "xcodeproj"' 2>/dev/null; then
             gem install xcodeproj --no-document
           fi
@@ -68,6 +70,7 @@ jobs:
           meson --version
           ninja --version
           ld.lld --version
+          pkg-config --modversion libarchive
           ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
 
       - name: Build the iSH-ARM64 emulator
@@ -76,7 +79,11 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
+          pkg-config --modversion libarchive
           make emulator
+          test -x ish-arm64/build-arm64-release/ish
+          test -x ish-arm64/build-arm64-release/tools/fakefsify
+          test -x ish-arm64/build-arm64-release/tools/unfakefsify
 
       - name: Build the bundled Alpine, Node.js and DSH root filesystem
         shell: bash
