@@ -253,12 +253,15 @@ jobs:
           export PATH="$(brew --prefix lld)/bin:$PATH"
           export VCSID="$DSH_SOURCE_COMMIT"
           LOG="$RUNNER_TEMP/test-bundles.log"
+          # Hosted tests can be embedded into the app in this build tree.
+          # Keep them separate from the clean app that is packaged below.
+          TEST_DERIVED_DATA="$RUNNER_TEMP/test-derived-data"
           if xcodebuild \
             -project DSH.xcodeproj \
             -scheme DSH \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/derived-data" \
+            -derivedDataPath "$TEST_DERIVED_DATA" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build-for-testing > "$LOG" 2>&1; then
@@ -270,7 +273,7 @@ jobs:
               "$LOG" "Native test bundle compilation failed"
             exit "$STATUS"
           fi
-          TEST_PRODUCTS="$RUNNER_TEMP/derived-data/Build/Products"
+          TEST_PRODUCTS="$TEST_DERIVED_DATA/Build/Products"
           UNIT_TEST="$(find "$TEST_PRODUCTS" -type d -name DSHTests.xctest -print -quit)"
           UI_TEST="$(find "$TEST_PRODUCTS" -type d -name DSHUITests.xctest -print -quit)"
           UI_RUNNER="$(find "$TEST_PRODUCTS" -type d -name DSHUITests-Runner.app -print -quit)"
@@ -319,6 +322,11 @@ jobs:
           find "$STAGE/Payload" -name .DS_Store -delete
           find "$STAGE/Payload" -name _CodeSignature -type d -prune -exec rm -rf {} +
           find "$STAGE/Payload" -name embedded.mobileprovision -delete
+          PACKAGED_TEST_PRODUCT="$(find "$STAGE/Payload/DSH.app" -type d \( -name '*.xctest' -o -name '*-Runner.app' \) -print -quit)"
+          if [ -n "$PACKAGED_TEST_PRODUCT" ]; then
+            echo "::error::Refusing to package test product in DSH.app: $PACKAGED_TEST_PRODUCT"
+            exit 1
+          fi
 
           rm -f "$IPA_PATH" "$SHA_PATH"
           (cd "$STAGE" && zip -qry "$IPA_PATH" Payload)
@@ -389,6 +397,11 @@ jobs:
           rm -rf "$VERIFY_DIR"
           mkdir -p "$VERIFY_DIR"
           unzip -q "$IPA_PATH" -d "$VERIFY_DIR"
+          PACKAGED_TEST_PRODUCT="$(find "$VERIFY_DIR/Payload/DSH.app" -type d \( -name '*.xctest' -o -name '*-Runner.app' \) -print -quit)"
+          if [ -n "$PACKAGED_TEST_PRODUCT" ]; then
+            echo "::error::Downloaded IPA contains a test product: $PACKAGED_TEST_PRODUCT"
+            exit 1
+          fi
           python3 builder/.github/vietnamese/scripts/validate_localization.py \
             --app "$VERIFY_DIR/Payload/DSH.app"
 
