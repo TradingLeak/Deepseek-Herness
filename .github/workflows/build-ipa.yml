@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 90
     env:
       DSH_SOURCE_COMMIT: ${{ inputs.source_commit || 'bac298478545db7bb8762e82ba3db52f50ac6a5d' }}
+    outputs:
+      ipa_name: ${{ steps.package.outputs.ipa_name }}
+      source_commit: ${{ steps.source.outputs.commit }}
     steps:
       - name: Check out the build helpers
         uses: actions/checkout@v7
@@ -52,6 +55,7 @@ jobs:
           test -f dsh-ios/app/AppDSH.xcconfig
           SHORT_SHA="${DSH_SOURCE_COMMIT:0:7}"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "commit=$DSH_SOURCE_COMMIT" >> "$GITHUB_OUTPUT"
           {
             echo "Source: https://github.com/everettjf/dsh-ios/tree/$DSH_SOURCE_COMMIT"
             echo "Commit: \`$DSH_SOURCE_COMMIT\`"
@@ -245,3 +249,75 @@ jobs:
             ${{ steps.package.outputs.sha_path }}
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish the verified IPA to GitHub Releases
+    if: success()
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+      SOURCE_COMMIT: ${{ needs.build.outputs.source_commit }}
+    steps:
+      - name: Download the IPA artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.ipa_name }}
+          path: release
+
+      - name: Verify the downloaded IPA and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          IPA_PATH="$GITHUB_WORKSPACE/release/$IPA_NAME"
+          test -s "$IPA_PATH"
+          test -s "$IPA_PATH.sha256"
+          unzip -t "$IPA_PATH" | tail -2
+          (cd "$GITHUB_WORKSPACE/release" && sha256sum -c "$IPA_NAME.sha256")
+
+      - name: Create or update the GitHub Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${IPA_NAME%.ipa}"
+          IPA_PATH="$GITHUB_WORKSPACE/release/$IPA_NAME"
+          SHA_PATH="$IPA_PATH.sha256"
+          NOTES_PATH="$RUNNER_TEMP/release-notes.md"
+          RELEASE_PAGE="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          DIRECT_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$IPA_NAME"
+          {
+            echo "## DSHIOS unsigned IPA for Gbox"
+            echo ""
+            echo "- File: \`$IPA_NAME\`"
+            echo "- Source: https://github.com/everettjf/dsh-ios/tree/$SOURCE_COMMIT"
+            echo "- iOS/iPadOS 16 or later, arm64"
+            echo "- **Unsigned**: import into Gbox and sign with your own valid certificate"
+            echo "- Experimental project; performance is limited"
+          } > "$NOTES_PATH"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES_PATH"
+            gh release upload "$TAG" "$IPA_PATH" "$SHA_PATH" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$IPA_PATH" "$SHA_PATH" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file "$NOTES_PATH"
+          fi
+
+          echo "release_url=$DIRECT_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Tải IPA cho Gbox"
+            echo ""
+            echo "[Download $IPA_NAME]($DIRECT_URL)"
+            echo ""
+            echo "[Release page]($RELEASE_PAGE)"
+          } >> "$GITHUB_STEP_SUMMARY"

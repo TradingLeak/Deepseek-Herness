@@ -13,9 +13,9 @@ Repository này build **DSHIOS unsigned IPA** trực tiếp từ source GitHub c
 1. Mở tab **Actions** của repository.
 2. Chọn **Build DSHIOS unsigned IPA** → **Run workflow**.
 3. Giữ nguyên `source_commit` trừ khi muốn build một commit khác của `everettjf/dsh-ios`.
-4. Sau khi run thành công, tải artifact có tên `DSHIOS-...-unsigned-....ipa`.
+4. Sau khi run thành công, tải IPA từ **Releases** hoặc artifact có tên `DSHIOS-...-unsigned-....ipa`.
 
-Artifact của GitHub được giữ 14 ngày. Bản build được xác nhận sẽ được đính kèm tại Releases để có link tải ổn định hơn.
+Job `publish` chạy riêng trên Ubuntu, tải artifact, kiểm tra lại ZIP/SHA-256 rồi tạo hoặc cập nhật GitHub Release với cả IPA và file checksum. Artifact chỉ là bản sao lưu và được giữ 14 ngày.
 
 ## Cài bằng Gbox
 
