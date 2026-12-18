@@ -95,6 +95,13 @@ jobs:
               tail -200 "$RUNNER_TEMP/rootfs.log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            python3 - "$RUNNER_TEMP/rootfs.log" <<'PY'
+import sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text(errors="replace")[-16000:]
+escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+print("::error::Rootfs build log (last 16000 characters)%0A" + escaped)
+PY
             exit "$STATUS"
           fi
           test -s build/root.tar.gz
