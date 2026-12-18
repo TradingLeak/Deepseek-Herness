@@ -120,8 +120,9 @@ jobs:
         id: rootfs-cache
         uses: actions/cache/restore@v6
         with:
+          # Keep this path list identical to the save step: cache identity
+          # includes the paths. Do not restore a host emulator across images.
           path: |
-            dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
           key: dsh-rootfs-v2-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch', 'builder/.github/patches/vietnamese.patch', 'builder/.github/vietnamese/scripts/apply_web_locale.py', 'builder/.github/vietnamese/scripts/test_web_locale.cjs', 'builder/.github/vietnamese/web-en.json', 'builder/.github/vietnamese/web-vi.json') }}
@@ -269,9 +270,18 @@ jobs:
               "$LOG" "Native test bundle compilation failed"
             exit "$STATUS"
           fi
-          PRODUCTS="$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos"
-          test -d "$PRODUCTS/DSHTests.xctest"
-          test -d "$PRODUCTS/DSHUITests.xctest"
+          TEST_PRODUCTS="$RUNNER_TEMP/derived-data/Build/Products"
+          UNIT_TEST="$(find "$TEST_PRODUCTS" -type d -name DSHTests.xctest -print -quit)"
+          UI_TEST="$(find "$TEST_PRODUCTS" -type d -name DSHUITests.xctest -print -quit)"
+          UI_RUNNER="$(find "$TEST_PRODUCTS" -type d -name DSHUITests-Runner.app -print -quit)"
+          XCTESTRUN="$(find "$TEST_PRODUCTS" -type f -name '*.xctestrun' -print -quit)"
+          printf 'DSHTests: %s\nDSHUITests: %s\nDSHUITests-Runner: %s\nxctestrun: %s\n' \
+            "$UNIT_TEST" "$UI_TEST" "$UI_RUNNER" "$XCTESTRUN"
+          if [ -z "$UNIT_TEST" ] || [ -z "$UI_TEST" ] || [ -z "$UI_RUNNER" ] || [ -z "$XCTESTRUN" ]; then
+            echo "::error::build-for-testing succeeded but expected test products were not found under $TEST_PRODUCTS"
+            find "$TEST_PRODUCTS" -maxdepth 5 -print
+            exit 1
+          fi
           echo "DSHTests and DSHUITests compiled; device/simulator execution is not claimed."
 
       - name: Validate compiled Vietnamese resources
