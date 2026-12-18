@@ -21,8 +21,8 @@ concurrency:
 
 jobs:
   build:
-    name: Build on Apple Silicon with Xcode 27
-    runs-on: xcode-27
+    name: Build on Apple Silicon with Xcode 26
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       DSH_SOURCE_COMMIT: ${{ inputs.source_commit || 'bac298478545db7bb8762e82ba3db52f50ac6a5d' }}
@@ -94,7 +94,7 @@ jobs:
             dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
-          key: ${{ runner.os }}-${{ runner.arch }}-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
 
       - name: Build the iSH-ARM64 emulator
         shell: bash
