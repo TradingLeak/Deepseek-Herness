@@ -84,7 +84,19 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          make rootfs
+          if make rootfs > "$RUNNER_TEMP/rootfs.log" 2>&1; then
+            tail -30 "$RUNNER_TEMP/rootfs.log"
+          else
+            STATUS=$?
+            tail -100 "$RUNNER_TEMP/rootfs.log"
+            {
+              echo "### Rootfs build failed — last 200 log lines"
+              echo '```text'
+              tail -200 "$RUNNER_TEMP/rootfs.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
+          fi
           test -s build/root.tar.gz
           ls -lh build/root.tar.gz build/root.tar.gz.sha256
 
