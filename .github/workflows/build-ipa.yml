@@ -11,6 +11,9 @@ on:
   push:
     paths:
       - .github/workflows/build-ipa.yml
+      - .github/patches/**
+      - .github/scripts/**
+      - .github/vietnamese/**
 
 permissions:
   contents: read
@@ -35,6 +38,12 @@ jobs:
         with:
           path: builder
           persist-credentials: false
+
+      - name: Validate localization inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 builder/.github/vietnamese/scripts/validate_localization.py
 
       - name: Download the pinned source from GitHub
         id: source
@@ -68,6 +77,22 @@ jobs:
           patch -d dsh-ios -p1 < builder/.github/patches/ci-host-uname.patch
           grep -n 'snprintf(uts->hostname' dsh-ios/ish-arm64/kernel/uname.c
 
+      - name: Apply and validate Vietnamese localization
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -a builder/.github/vietnamese/app/. dsh-ios/app/
+          cp builder/.github/vietnamese/scripts/apply_web_locale.py \
+            builder/.github/vietnamese/scripts/test_web_locale.cjs \
+            dsh-ios/scripts/
+          cp builder/.github/vietnamese/web-en.json \
+            builder/.github/vietnamese/web-vi.json \
+            dsh-ios/scripts/
+          patch --dry-run -d dsh-ios -p1 < builder/.github/patches/vietnamese.patch
+          patch -d dsh-ios -p1 < builder/.github/patches/vietnamese.patch
+          python3 builder/.github/vietnamese/scripts/validate_localization.py \
+            --source-root dsh-ios
+
       - name: Install and verify the build tools
         shell: bash
         run: |
@@ -99,10 +124,9 @@ jobs:
             dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
-          key: dsh-rootfs-v1-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+          key: dsh-rootfs-v2-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch', 'builder/.github/patches/vietnamese.patch', 'builder/.github/vietnamese/scripts/apply_web_locale.py', 'builder/.github/vietnamese/scripts/test_web_locale.cjs', 'builder/.github/vietnamese/web-en.json', 'builder/.github/vietnamese/web-vi.json') }}
           restore-keys: |
-            macOS-ARM64-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
-            macOS-ARM64-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+            dsh-rootfs-v2-${{ env.DSH_SOURCE_COMMIT }}-
 
       - name: Build the iSH-ARM64 emulator when rootfs is not cached
         shell: bash
@@ -148,8 +172,32 @@ jobs:
           test -s build/root.tar.gz.sha256
           ls -lh build/root.tar.gz build/root.tar.gz.sha256
 
+      - name: Verify the Vietnamese web locale inside rootfs
+        id: rootfs-locale
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          CLIENT_PATH="./usr/local/lib/node_modules/@deepseek-ai/dsh-client-locale/lib/client.js"
+          if ! tar -tzf build/root.tar.gz | grep -Fx "$CLIENT_PATH" >/dev/null; then
+            CLIENT_PATH="${CLIENT_PATH#./}"
+          fi
+          tar -tzf build/root.tar.gz | grep -Fx "$CLIENT_PATH" >/dev/null
+          INDEX_PATH="${CLIENT_PATH%/client.js}/index.js"
+          PACKAGE_JSON_PATH="${CLIENT_PATH%/lib/client.js}/package.json"
+          PACKAGE="$RUNNER_TEMP/rootfs-locale-package"
+          rm -rf "$PACKAGE"
+          mkdir -p "$PACKAGE/lib"
+          tar -xOzf build/root.tar.gz "$CLIENT_PATH" > "$PACKAGE/lib/client.js"
+          tar -xOzf build/root.tar.gz "$INDEX_PATH" > "$PACKAGE/lib/index.js"
+          tar -xOzf build/root.tar.gz "$PACKAGE_JSON_PATH" > "$PACKAGE/package.json"
+          node --check "$PACKAGE/lib/client.js"
+          node --check "$PACKAGE/lib/index.js"
+          node "$GITHUB_WORKSPACE/builder/.github/vietnamese/scripts/test_web_locale.cjs" "$PACKAGE"
+          echo "Verified Vietnamese locale in $CLIENT_PATH"
+
       - name: Save the portable rootfs cache
-        if: always() && steps.rootfs-build.outcome == 'success' && steps.rootfs-cache.outputs.cache-hit != 'true'
+        if: always() && steps.rootfs-build.outcome == 'success' && steps.rootfs-locale.outcome == 'success' && steps.rootfs-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -162,7 +210,12 @@ jobs:
         working-directory: dsh-ios
         run: |
           set -euo pipefail
+          ruby -c scripts/gen-xcode-project.rb
           make project
+          grep -F 'vi.lproj/Localizable.strings' DSH.xcodeproj/project.pbxproj
+          grep -F 'vi.lproj/InfoPlist.strings' DSH.xcodeproj/project.pbxproj
+          grep -F 'Localizable.strings in Resources' DSH.xcodeproj/project.pbxproj
+          grep -F 'InfoPlist.strings in Resources' DSH.xcodeproj/project.pbxproj
 
       - name: Build DSH.app for iOS without signing
         shell: bash
@@ -191,6 +244,43 @@ jobs:
           fi
           test -d "$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
 
+      - name: Compile native unit and UI test bundles
+        shell: bash
+        working-directory: dsh-ios
+        run: |
+          set -euo pipefail
+          export PATH="$(brew --prefix lld)/bin:$PATH"
+          export VCSID="$DSH_SOURCE_COMMIT"
+          for TARGET in DSHTests DSHUITests; do
+            LOG="$RUNNER_TEMP/${TARGET}.log"
+            if xcodebuild \
+              -project DSH.xcodeproj \
+              -target "$TARGET" \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -derivedDataPath "$RUNNER_TEMP/derived-data" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              build > "$LOG" 2>&1; then
+              echo "$TARGET compiled"
+              tail -20 "$LOG"
+            else
+              STATUS=$?
+              tail -100 "$LOG"
+              python3 "$GITHUB_WORKSPACE/builder/.github/scripts/annotate-log.py" \
+                "$LOG" "$TARGET compilation failed"
+              exit "$STATUS"
+            fi
+          done
+          echo "Test bundles were compiled; device/simulator execution is not claimed."
+
+      - name: Validate compiled Vietnamese resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 builder/.github/vietnamese/scripts/validate_localization.py \
+            --app "$RUNNER_TEMP/derived-data/Build/Products/Release-iphoneos/DSH.app"
+
       - name: Package and validate the unsigned IPA
         id: package
         shell: bash
@@ -202,7 +292,7 @@ jobs:
           BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")"
           MINIMUM_OS="$(plutil -extract MinimumOSVersion raw "$APP/Info.plist")"
           SHORT_SHA="${DSH_SOURCE_COMMIT:0:7}"
-          IPA_NAME="DSHIOS-${VERSION}-${BUILD}-unsigned-${SHORT_SHA}.ipa"
+          IPA_NAME="DSHIOS-${VERSION}-${BUILD}-vi-unsigned-${SHORT_SHA}.ipa"
           IPA_PATH="$RUNNER_TEMP/$IPA_NAME"
           SHA_PATH="$IPA_PATH.sha256"
           STAGE="$RUNNER_TEMP/ipa-stage"
@@ -224,6 +314,7 @@ jobs:
           (cd "$STAGE" && zip -qry "$IPA_PATH" Payload)
           unzip -t "$IPA_PATH"
           unzip -l "$IPA_PATH" | grep -E 'Payload/DSH.app/(DSH|Info.plist|root.tar.gz)$'
+          unzip -l "$IPA_PATH" | grep -E 'Payload/DSH.app/(en|vi)\.lproj/(Localizable|InfoPlist)\.strings$'
           (cd "$RUNNER_TEMP" && shasum -a 256 "$IPA_NAME") | tee "$SHA_PATH"
 
           echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
@@ -236,6 +327,7 @@ jobs:
             echo "- Bundle ID: \`$BUNDLE_ID\`"
             echo "- Version: \`$VERSION\` ($BUILD)"
             echo "- Minimum iOS/iPadOS: \`$MINIMUM_OS\`"
+            echo "- Localization: **Tiếng Việt + English** (native/web UI; dynamic and technical content stays original)"
             echo "- Size: $(du -h "$IPA_PATH" | awk '{print $1}')"
             echo "- Signing: **unsigned** — Gbox phải ký bằng certificate hợp lệ trước khi cài"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -262,6 +354,12 @@ jobs:
       IPA_NAME: ${{ needs.build.outputs.ipa_name }}
       SOURCE_COMMIT: ${{ needs.build.outputs.source_commit }}
     steps:
+      - name: Check out the validation helpers
+        uses: actions/checkout@v7
+        with:
+          path: builder
+          persist-credentials: false
+
       - name: Download the IPA artifact
         uses: actions/download-artifact@v8
         with:
@@ -277,6 +375,12 @@ jobs:
           test -s "$IPA_PATH.sha256"
           unzip -t "$IPA_PATH" | tail -2
           (cd "$GITHUB_WORKSPACE/release" && sha256sum -c "$IPA_NAME.sha256")
+          VERIFY_DIR="$RUNNER_TEMP/ipa-verify"
+          rm -rf "$VERIFY_DIR"
+          mkdir -p "$VERIFY_DIR"
+          unzip -q "$IPA_PATH" -d "$VERIFY_DIR"
+          python3 builder/.github/vietnamese/scripts/validate_localization.py \
+            --app "$VERIFY_DIR/Payload/DSH.app"
 
       - name: Create or update the GitHub Release
         id: release
@@ -292,11 +396,13 @@ jobs:
           RELEASE_PAGE="https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
           DIRECT_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$IPA_NAME"
           {
-            echo "## DSHIOS unsigned IPA for Gbox"
+            echo "## DSHIOS Vietnamese unsigned IPA for Gbox"
             echo ""
             echo "- File: \`$IPA_NAME\`"
             echo "- Source: https://github.com/everettjf/dsh-ios/tree/$SOURCE_COMMIT"
             echo "- iOS/iPadOS 16 or later, arm64"
+            echo "- **Tiếng Việt + English** localization for native and web UI"
+            echo "- Dynamic user/model content, identifiers, persistence, protocol messages, and technical logs stay original"
             echo "- **Unsigned**: import into Gbox and sign with your own valid certificate"
             echo "- Experimental project; performance is limited"
           } > "$NOTES_PATH"

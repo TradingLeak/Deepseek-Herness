@@ -1,0 +1,11 @@
+/* Vietnamese permission descriptions. Generated from the reviewed Vietnamese localization map. */
+"NSCalendarsFullAccessUsageDescription" = "DSH cho phép agent đọc lịch của bạn khi bạn bật khả năng Lịch.";
+"NSCalendarsUsageDescription" = "DSH cho phép agent đọc lịch của bạn khi bạn bật khả năng Lịch.";
+"NSContactsUsageDescription" = "DSH tra cứu danh bạ theo tên khi bạn hỏi agent về ai đó, và chỉ sau khi bạn bật Danh bạ trong DSH ▸ Khả năng.";
+"NSHealthShareUsageDescription" = "DSH có thể đọc dữ liệu Health — số bước, nhịp tim, giấc ngủ và bài tập — chỉ sau khi bạn bật Apple Health trong DSH ▸ Khả năng, và chỉ để trả lời điều bạn hỏi agent.";
+"NSHealthUpdateUsageDescription" = "DSH không bao giờ ghi vào Apple Health. App chỉ đọc và chỉ sau khi bạn bật Apple Health trong DSH ▸ Khả năng. Mô tả này bắt buộc vì app liên kết HealthKit.";
+"NSLocalNetworkUsageDescription" = "DSH chạy một máy chủ web cục bộ bên trong app và kết nối qua loopback.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "DSH chỉ dùng vị trí khi bạn đang dùng app, khi agent cần cho điều bạn yêu cầu và sau khi bạn bật Vị trí trong DSH ▸ Khả năng. DSH không theo dõi vị trí khi chạy nền.";
+"NSLocationWhenInUseUsageDescription" = "DSH chỉ hỏi vị trí của bạn khi agent cần cho điều bạn yêu cầu, và chỉ sau khi bạn bật Vị trí trong DSH ▸ Khả năng. App không bao giờ theo dõi bạn khi chạy nền.";
+"NSRemindersFullAccessUsageDescription" = "DSH cho phép agent đọc lời nhắc khi bạn bật khả năng Lời nhắc.";
+"NSRemindersUsageDescription" = "DSH cho phép agent đọc lời nhắc khi bạn bật khả năng Lời nhắc.";
