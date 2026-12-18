@@ -94,7 +94,9 @@ jobs:
             dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
-          key: ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
 
       - name: Build the iSH-ARM64 emulator
         shell: bash
@@ -113,12 +115,12 @@ jobs:
         shell: bash
         working-directory: dsh-ios
         env:
-          CACHE_HIT: ${{ steps.rootfs-cache.outputs.cache-hit }}
+          CACHE_MATCHED_KEY: ${{ steps.rootfs-cache.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          if [ "$CACHE_HIT" = "true" ]; then
-            echo "Using the exact emulator/rootfs cache hit; skipping rootfs rebuild"
+          if [ -n "$CACHE_MATCHED_KEY" ] && [ -s build/root.tar.gz ] && [ -s build/root.tar.gz.sha256 ] && [ -x ish-arm64/build-arm64-release/tools/fakefsify ]; then
+            echo "Using restored emulator/rootfs cache: $CACHE_MATCHED_KEY"
           elif make rootfs > "$RUNNER_TEMP/rootfs.log" 2>&1; then
             tail -30 "$RUNNER_TEMP/rootfs.log"
           else
@@ -155,6 +157,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
+          # libdot's git-rev resource uses VCSID instead of requiring a .git directory.
+          export VCSID="$DSH_SOURCE_COMMIT"
           if xcodebuild \
             -project DSH.xcodeproj \
             -scheme DSH \
