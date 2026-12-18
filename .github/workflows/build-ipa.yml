@@ -17,12 +17,12 @@ permissions:
 
 concurrency:
   group: dsh-ios-unsigned-ipa-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: Build on Apple Silicon with Xcode 26
-    runs-on: macos-26
+    name: Build on Apple Silicon with Xcode 26.3
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       DSH_SOURCE_COMMIT: ${{ inputs.source_commit || 'bac298478545db7bb8762e82ba3db52f50ac6a5d' }}
@@ -68,6 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
           brew install meson ninja lld libarchive
           echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
           export PATH="$(brew --prefix lld)/bin:$PATH"
@@ -86,7 +87,7 @@ jobs:
           pkg-config --modversion libarchive
           ruby -e 'require "xcodeproj"; puts "xcodeproj #{Xcodeproj::VERSION}"'
 
-      - name: Restore the emulator and rootfs cache
+      - name: Restore the portable rootfs cache
         id: rootfs-cache
         uses: actions/cache/restore@v6
         with:
@@ -94,21 +95,30 @@ jobs:
             dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
-          key: ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+          key: dsh-rootfs-v1-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+            macOS-ARM64-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-${{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
+            macOS-ARM64-macos26-dsh-rootfs-${{ env.DSH_SOURCE_COMMIT }}-{{ hashFiles('builder/.github/patches/ci-host-uname.patch') }}
 
-      - name: Build the iSH-ARM64 emulator
+      - name: Build the iSH-ARM64 emulator when rootfs is not cached
         shell: bash
         working-directory: dsh-ios
+        env:
+          CACHE_MATCHED_KEY: ${{ steps.rootfs-cache.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          pkg-config --modversion libarchive
-          make emulator
-          test -x ish-arm64/build-arm64-release/ish
-          test -x ish-arm64/build-arm64-release/tools/fakefsify
-          test -x ish-arm64/build-arm64-release/tools/unfakefsify
+          if [ -n "$CACHE_MATCHED_KEY" ] && [ -s build/root.tar.gz ] && [ -s build/root.tar.gz.sha256 ]; then
+            echo "Rootfs restored from $CACHE_MATCHED_KEY; host emulator is not needed"
+          else
+            # Never execute a host emulator restored from a different macOS image.
+            rm -rf ish-arm64/build-arm64-release
+            pkg-config --modversion libarchive
+            make emulator
+            test -x ish-arm64/build-arm64-release/ish
+            test -x ish-arm64/build-arm64-release/tools/fakefsify
+            test -x ish-arm64/build-arm64-release/tools/unfakefsify
+          fi
 
       - name: Build the bundled Alpine, Node.js and DSH root filesystem
         id: rootfs-build
@@ -119,8 +129,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="$(brew --prefix lld)/bin:$PATH"
-          if [ -n "$CACHE_MATCHED_KEY" ] && [ -s build/root.tar.gz ] && [ -s build/root.tar.gz.sha256 ] && [ -x ish-arm64/build-arm64-release/tools/fakefsify ]; then
-            echo "Using restored emulator/rootfs cache: $CACHE_MATCHED_KEY"
+          if [ -n "$CACHE_MATCHED_KEY" ] && [ -s build/root.tar.gz ] && [ -s build/root.tar.gz.sha256 ]; then
+            echo "Using restored rootfs cache: $CACHE_MATCHED_KEY"
           elif make rootfs > "$RUNNER_TEMP/rootfs.log" 2>&1; then
             tail -30 "$RUNNER_TEMP/rootfs.log"
           else
@@ -134,12 +144,11 @@ jobs:
           test -s build/root.tar.gz.sha256
           ls -lh build/root.tar.gz build/root.tar.gz.sha256
 
-      - name: Save the successful emulator and rootfs build
+      - name: Save the portable rootfs cache
         if: always() && steps.rootfs-build.outcome == 'success' && steps.rootfs-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
-            dsh-ios/ish-arm64/build-arm64-release
             dsh-ios/build/root.tar.gz
             dsh-ios/build/root.tar.gz.sha256
           key: ${{ steps.rootfs-cache.outputs.cache-primary-key }}

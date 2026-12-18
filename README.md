@@ -4,7 +4,7 @@ Repository này build **DSHIOS unsigned IPA** trực tiếp từ source GitHub c
 
 - Source được ghim tại commit `bac298478545db7bb8762e82ba3db52f50ac6a5d`.
 - Workflow: [Build DSHIOS unsigned IPA](.github/workflows/build-ipa.yml).
-- Runner: `macos-26` (macOS Apple Silicon, Xcode 26.6). Quick Start của source khuyến nghị Xcode 27; workflow dùng Xcode 26.6 để tránh tình trạng runner `xcode-27` bị queued, và sẽ kiểm tra kết quả build thực tế.
+- Runner: `macos-15` (Apple Silicon), chọn Xcode 26.3. Quick Start của source khuyến nghị Xcode 27; workflow dùng image/Xcode cũ hơn để tránh tình trạng runner macOS ARM64 bị queued, và sẽ kiểm tra kết quả build thực tế. Rootfs arm64 được cache dùng chung giữa các image; executable emulator trên macOS không được tái sử dụng chéo image.
 - Đầu ra: file `.ipa` **chưa ký** và file `.sha256` trong Actions artifact.
 - Không có Apple ID, mật khẩu, `.p12` hoặc `.mobileprovision` trong repository/workflow.
 
